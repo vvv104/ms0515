@@ -1395,8 +1395,9 @@ static void op_jmp(ms0515_cpu_t *cpu)
     int reg  = DST_REG(cpu->instruction);
 
     if (mode == 0) {
-        /* JMP Rn is illegal */
-        cpu->irq_reserved = true;
+        /* JMP Rn traps through 4 (UG 6.3.5.6; the die, against ES App. A
+         * and B's 10) */
+        cpu->irq_bus_error = true;
         return;
     }
 
@@ -1414,13 +1415,16 @@ static void op_jsr(ms0515_cpu_t *cpu)
     int reg   = DST_REG(cpu->instruction);
 
     if (mode == 0) {
-        /* JSR Rn, Rn is illegal */
-        cpu->irq_reserved = true;
+        /* JSR Rn, Rm traps through 4, as JMP Rn */
+        cpu->irq_bus_error = true;
         return;
     }
 
     uint16_t addr = get_word_addr(cpu, mode, reg);
-    push(cpu, cpu->r[linkr]);
+    /* JSR SP pushes SP as the push has moved it (the die) */
+    cpu->r[CPU_REG_SP] -= 2;
+    cpu->cycles += BUS_CYCLE;
+    board_write_word(cpu->board, cpu->r[CPU_REG_SP], cpu->r[linkr]);
     cpu->r[linkr] = cpu->r[CPU_REG_PC];
     cpu->r[CPU_REG_PC] = addr;
     cpu->cycles = JSR_MICROCYCLES[mode] * MICROCYCLE;

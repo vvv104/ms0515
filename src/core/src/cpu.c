@@ -68,6 +68,10 @@ static void cpu_service_interrupt(ms0515_cpu_t *cpu, uint16_t vector)
     cpu->psw            = board_read_word(cpu->board, vector + 2) & 0377;
     cpu->waiting = false;
     cpu->halted  = false;
+    /* A new PS with T traces before the service's first instruction
+     * (the die) */
+    if (cpu->psw & CPU_PSW_T)
+        cpu->irq_tbit = true;
 }
 
 /*
@@ -93,7 +97,7 @@ static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
         return true;
     }
 
-    /* Bus error (double fault) — priority 7 */
+    /* Vector 4: JMP or JSR with a register destination */
     if (cpu->irq_bus_error) {
         cpu->irq_bus_error = false;
         cpu_service_interrupt(cpu, CPU_VEC_BUS_ERROR);
@@ -271,8 +275,16 @@ int cpu_step(ms0515_cpu_t *cpu)
         return 0;
     }
 
-    /* Check interrupts before fetching next instruction */
-    cpu_check_interrupts(cpu);
+    /* Check interrupts before fetching next instruction.  A trap or
+     * interrupt sequence ends at a boundary as an instruction does, and the
+     * processor looks again before it fetches: a request waiting behind a
+     * trap is taken before the trap's service runs (the die).  Vectors that
+     * chain without end go on at the next step. */
+    int services = 0;
+    while (cpu_check_interrupts(cpu)) {
+        if (++services == 8)
+            return 1;
+    }
 
     /* Save T-bit state before execution (checked after instruction) */
     bool tbit_was_set = (cpu->psw & CPU_PSW_T) != 0;
