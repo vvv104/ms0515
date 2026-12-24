@@ -180,7 +180,13 @@ TEST_CASE("NOP, the condition-code group, MFPT, HALT, WAIT and RESET") {
  * in 17 microcycles, a JMP or JSR with a register destination's in 16, as
  * EMT's.  The trap's service is in the figure, as with EMT. */
 TEST_CASE("the traps of a reserved code and of JMP/JSR Rn") {
-    CHECK(time_of({0000010}) == 17 * MICROCYCLE);   /* a reserved code */
+    const uint16_t kinds[] = {0000010, 0000210, 0000230, 0006400, 0006500, 0006600, 0007000,
+                              0070000, 0071000, 0072000, 0073000, 0075000, 0076000,
+                              0106500, 0106600, 0107000, 0170000};
+    for (uint16_t reserved : kinds) {
+        CAPTURE(reserved);
+        CHECK(time_of({reserved}) == 17 * MICROCYCLE);   /* each kind of reserved code */
+    }
     CHECK(time_of({0000100}) == 16 * MICROCYCLE);   /* JMP R0          */
     CHECK(time_of({0004500}) == 16 * MICROCYCLE);   /* JSR R5,R0       */
 }
