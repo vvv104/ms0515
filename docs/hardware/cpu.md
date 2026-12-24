@@ -133,7 +133,19 @@ FPGA model on the same programs) settles it, and the core does as the die:
 - a trap or interrupt sequence ends at a boundary as an instruction does:
   a new PS with T traces before the service's first instruction, and a
   request waiting behind a trap is taken before the trap's service runs
-  (`cpu_step` services until nothing is pending, at most eight in a row).
+  (`cpu_step` services until nothing is pending, at most eight in a row);
+- the trace trap is taken at a boundary only while the PS has T: an
+  instruction begun under T that leaves a PS without it - an RTI, an RTT,
+  a trap through a vector without T - is not traced;
+- RTT takes Appendix B's 8 microcycles to a PS without T and the User's
+  Manual's 4.40 us, 11, to a PS with T; RESET Appendix B's 39.
+
+The emulator's processor is checked against the die by replaying the
+die's runs of random programs - the instructions, the traps, JSR/RTS,
+RTI/RTT, the reserved codes, vectors whose PS has T - state at every
+fetch, memory at the end and every instruction's time.  The die model is
+not part of the repository; the cases it settled are tests of their own
+(`lib/tests/test_cpu.cpp` "Against the die", `core/tests/test_cpu_timing.cpp`).
 
 An RTI that inhibited the trap as RTT does was once taken for the cure of
 RUS/LAT switching (b97c30c, April 2026); with the trap at once every boot

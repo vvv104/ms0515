@@ -140,11 +140,15 @@ static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
         return true;
     }
 
-    /* T-bit trap — checked after each instruction if T was set */
+    /* T-bit trap: asked for by an instruction begun under T, an RTI or a
+     * service that loads T; taken only while the PS has T (the die) - an
+     * RTI, an RTT or a trap's vector that clears it drops the request */
     if (cpu->irq_tbit) {
         cpu->irq_tbit = false;
-        cpu_service_interrupt(cpu, CPU_VEC_BPT);
-        return true;
+        if (cpu->psw & CPU_PSW_T) {
+            cpu_service_interrupt(cpu, CPU_VEC_BPT);
+            return true;
+        }
     }
 
     /* External vectored interrupts: the code the processor read off

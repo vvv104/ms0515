@@ -507,10 +507,10 @@ static void op_rtt(ms0515_cpu_t *cpu)
     cpu->r[CPU_REG_PC] = pop(cpu);
     cpu->psw            = pop(cpu) & 0377;
     /* The figure covers the stack work above as well.  Appendix B gives
-     * RTT the same 8 microcycles as RTI; the User's Manual, taken from a
-     * later microcode revision, gives 4.40 us against RTI's 3.20.  No
-     * program of the collection tells the two apart. */
-    cpu->cycles = 8 * MICROCYCLE;    /* Appendix B: RTT */
+     * RTT the same 8 microcycles as RTI, Appendix A and the User's Manual
+     * 4.40 us, 11; the die takes the one to a PS without T, the other to
+     * a PS with T. */
+    cpu->cycles = ((cpu->psw & CPU_PSW_T) ? 11 : 8) * MICROCYCLE;
     /* RTT inhibits the T-bit trap for the next instruction */
     cpu->irq_tbit = false;
 }
@@ -1037,7 +1037,9 @@ static void op_movb(ms0515_cpu_t *cpu)
     uint8_t val    = read_byte_op(cpu, sm, sr, saddr);
 
     if (dm == 0) {
-        /* MOVB to register: sign-extend to 16 bits */
+        /* MOVB to register: sign-extend to 16 bits, the destination's
+         * microcycle as MOV's (Table A-18) */
+        cpu->cycles += REG_WRITE_CYCLE;
         cpu->r[dr] = (val & 0x80) ? (0xFF00 | val) : val;
     } else {
         uint16_t daddr = get_byte_addr(cpu, dm, dr);

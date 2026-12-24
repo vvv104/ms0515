@@ -9,7 +9,10 @@
  * processor.  One microcycle is three clocks of the 7.5 MHz input
  * (400 ns) and the core counts clocks, so most expectations below are
  * written as `microcycles * MICROCYCLE`.  Where the two documents differ
- * - RTT and RESET - Appendix B is taken, as the FPGA rebuild takes it.
+ * - RTT and RESET - the die settles it (the gate-level model of the
+ * KR1807VM1 / DC310, 1801BM1/cpu11, run beside the FPGA rebuild): RESET
+ * takes Appendix B's 39 microcycles, RTT its 8 to a PS without T and the
+ * manual's 4.40 us, 11, to one with T - each document gives one case.
  *
  * The manual's tables have separate columns for memory refresh on and
  * off.  The MS 0515 runs its dynamic RAM from the processor's own refresh
@@ -36,6 +39,7 @@
 #include <doctest/doctest.h>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 
 extern "C" {
 #include <ms0515/core/board.h>
@@ -52,13 +56,17 @@ constexpr uint16_t INITIAL_SP = 07000;
 constexpr uint16_t DATA_BASE  = 06000;
 
 /*
- * Assemble `words` at CODE_BASE, point the registers at somewhere safe to
- * dereference, and step one instruction.  Returns the clocks it cost.
+ * Assemble `words` at CODE_BASE, put `memory`'s (address, word) pairs in
+ * place, point the registers at somewhere safe to dereference, and step
+ * one instruction.  Returns the clocks it cost.
  */
-int time_of(std::initializer_list<uint16_t> words)
+int time_of(std::initializer_list<uint16_t> words,
+            std::initializer_list<std::pair<uint16_t, uint16_t>> memory = {})
 {
     static ms0515_board_t board;
     board_init(&board);
+    for (const auto &[a, w] : memory)
+        board_write_word(&board, a, w);
 
     uint16_t addr = CODE_BASE;
     for (uint16_t w : words) {
@@ -89,6 +97,13 @@ TEST_CASE("double operand: MOV over the addressing modes") {
     CHECK(time_of({0010001}) == (3 + 1) * MICROCYCLE);   /* MOV R0,R1      */
     CHECK(time_of({0011011}) == (5 + 4) * MICROCYCLE);   /* MOV (R0),(R1)  */
     CHECK(time_of({0016061, 0, 0}) == (8 + 7) * MICROCYCLE);  /* MOV X(R0),X(R1) */
+}
+
+/* Table A-18 gives MOV(B) one row: a byte into a register costs the
+ * destination's microcycle as a word does (the die agrees). */
+TEST_CASE("double operand: MOVB into a register") {
+    CHECK(time_of({0110001}) == (3 + 1) * MICROCYCLE);   /* MOVB R0,R1    */
+    CHECK(time_of({0111001}) == (5 + 1) * MICROCYCLE);   /* MOVB (R0),R1  */
 }
 
 /* CMP and BIT produce no output, so the table gives them their own, one
@@ -140,6 +155,8 @@ TEST_CASE("EMT, RTI and RTT") {
     CHECK(time_of({0104000}) == 16 * MICROCYCLE);   /* EMT 0 */
     CHECK(time_of({0000002}) ==  8 * MICROCYCLE);   /* RTI   */
     CHECK(time_of({0000006}) ==  8 * MICROCYCLE);   /* RTT, Appendix B */
+    /* RTT to a PS with T: the manual's 4.40 us (the die) */
+    CHECK(time_of({0000006}, {{INITIAL_SP + 2, CPU_PSW_T}}) == 11 * MICROCYCLE);
 }
 
 /* ── Miscellaneous and condition codes ──────────────────────────────────── */
