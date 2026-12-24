@@ -60,8 +60,8 @@ constexpr uint16_t DATA_BASE  = 06000;
  * place, point the registers at somewhere safe to dereference, and step
  * one instruction.  Returns the clocks it cost.
  */
-int time_of(std::initializer_list<uint16_t> words,
-            std::initializer_list<std::pair<uint16_t, uint16_t>> memory = {})
+ms0515_cpu_t &prepare(std::initializer_list<uint16_t> words,
+                      std::initializer_list<std::pair<uint16_t, uint16_t>> memory)
 {
     static ms0515_board_t board;
     board_init(&board);
@@ -82,8 +82,13 @@ int time_of(std::initializer_list<uint16_t> words,
     cpu.waiting       = false;
     for (int i = 0; i < 6; i++)
         cpu.r[i] = DATA_BASE;
+    return cpu;
+}
 
-    return cpu_step(&cpu);
+int time_of(std::initializer_list<uint16_t> words,
+            std::initializer_list<std::pair<uint16_t, uint16_t>> memory = {})
+{
+    return cpu_step(&prepare(words, memory));
 }
 
 }  // namespace
@@ -166,9 +171,45 @@ TEST_CASE("NOP, the condition-code group, MFPT, HALT, WAIT and RESET") {
     CHECK(time_of({0000241}) ==  6 * MICROCYCLE);   /* CLC   */
     CHECK(time_of({0000261}) ==  6 * MICROCYCLE);   /* SEC   */
     CHECK(time_of({0000007}) ==  5 * MICROCYCLE);   /* MFPT  */
-    CHECK(time_of({0000000}) == 14 * MICROCYCLE);   /* HALT  */
+    CHECK(time_of({0000000}) == 15 * MICROCYCLE);   /* HALT, the die (App. B: 14) */
     CHECK(time_of({0000001}) ==  4 * MICROCYCLE);   /* WAIT  */
     CHECK(time_of({0000005}) == 39 * MICROCYCLE);   /* RESET, Appendix B */
+}
+
+/* Appendix B has no row for these; the die takes a reserved code's trap
+ * in 17 microcycles, a JMP or JSR with a register destination's in 16, as
+ * EMT's.  The trap's service is in the figure, as with EMT. */
+TEST_CASE("the traps of a reserved code and of JMP/JSR Rn") {
+    CHECK(time_of({0000010}) == 17 * MICROCYCLE);   /* a reserved code */
+    CHECK(time_of({0000100}) == 16 * MICROCYCLE);   /* JMP R0          */
+    CHECK(time_of({0004500}) == 16 * MICROCYCLE);   /* JSR R5,R0       */
+}
+
+/* A service that is no instruction's - the trace trap, an interrupt -
+ * costs its own microcycles, on top of the instruction the step then runs.
+ * Appendix B gives none; the die takes 15 for the trace trap and 14 and
+ * IACK's phi-D clock for an interrupt, after an instruction or out of WAIT. */
+TEST_CASE("the trace trap's and an interrupt's own service") {
+    constexpr uint16_t HANDLER = 02000;
+    const std::initializer_list<std::pair<uint16_t, uint16_t>> memory = {
+        {014, HANDLER}, {016, 0340}, {HANDLER, 0000240}};
+
+    ms0515_cpu_t &traced = prepare({0000240}, memory);
+    traced.psw = CPU_PSW_T;
+    CHECK(cpu_step(&traced) == 6 * MICROCYCLE);              /* NOP under T  */
+    CHECK(cpu_step(&traced) == (15 + 6) * MICROCYCLE);       /* trace, NOP   */
+
+    const auto requested = {std::pair<uint16_t, uint16_t>{0210, HANDLER},
+                            {0212, 0340}, {HANDLER, 0000240}};
+    ms0515_cpu_t &cpu = prepare({0000240}, requested);
+    cpu_interrupt(&cpu, 011, 0210);
+    CHECK(cpu_step(&cpu) == 6 * MICROCYCLE);                 /* NOP samples  */
+    CHECK(cpu_step(&cpu) == (14 + 6) * MICROCYCLE + 1);      /* IACK..., NOP */
+
+    ms0515_cpu_t &waiting = prepare({0000240}, requested);
+    waiting.waiting = true;
+    cpu_interrupt(&waiting, 011, 0210);
+    CHECK(cpu_step(&waiting) == 14 * MICROCYCLE + 1);        /* out of WAIT  */
 }
 
 /* ── Cross-check against the machine's own documentation ────────────────── */

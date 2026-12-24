@@ -75,10 +75,16 @@ static void cpu_service_interrupt(ms0515_cpu_t *cpu, uint16_t vector)
 }
 
 /*
- * Check and service pending interrupts.
- * Returns true if an interrupt was serviced.
+ * Check and service pending interrupts.  Returns the service's own clocks:
+ * 0 for a trap, whose instruction's figure holds its service (and for the
+ * HALT signal, not timed yet), the die's 15 microcycles for the trace trap,
+ * its 14 and IACK's phi-D clock for an interrupt; NO_SERVICE if none.
  */
-static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
+#define NO_SERVICE        (-1)
+#define TRACE_SERVICE     (15 * 3)
+#define INTERRUPT_SERVICE (14 * 3 + 1)
+
+static int cpu_check_interrupts(ms0515_cpu_t *cpu)
 {
     int priority = cpu_get_priority(cpu);
 
@@ -94,50 +100,50 @@ static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
         cpu->r[CPU_REG_PC] = 0172004;
         cpu->psw = 0340;
         cpu->waiting = false;
-        return true;
+        return 0;
     }
 
     /* Vector 4: JMP or JSR with a register destination */
     if (cpu->irq_bus_error) {
         cpu->irq_bus_error = false;
         cpu_service_interrupt(cpu, CPU_VEC_BUS_ERROR);
-        return true;
+        return 0;
     }
 
     /* Internal traps — always serviced regardless of priority level */
     if (cpu->irq_reserved) {
         cpu->irq_reserved = false;
         cpu_service_interrupt(cpu, CPU_VEC_RESERVED);
-        return true;
+        return 0;
     }
     if (cpu->irq_bpt) {
         cpu->irq_bpt = false;
         cpu_service_interrupt(cpu, CPU_VEC_BPT);
-        return true;
+        return 0;
     }
     if (cpu->irq_iot) {
         cpu->irq_iot = false;
         if (cpu->trap_thunk && cpu->trap_thunk(cpu, CPU_VEC_IOT)) {
-            return true;
+            return 0;
         }
         cpu_service_interrupt(cpu, CPU_VEC_IOT);
-        return true;
+        return 0;
     }
     if (cpu->irq_emt) {
         cpu->irq_emt = false;
         if (cpu->trap_thunk && cpu->trap_thunk(cpu, CPU_VEC_EMT)) {
-            return true;
+            return 0;
         }
         cpu_service_interrupt(cpu, CPU_VEC_EMT);
-        return true;
+        return 0;
     }
     if (cpu->irq_trap) {
         cpu->irq_trap = false;
         if (cpu->trap_thunk && cpu->trap_thunk(cpu, CPU_VEC_TRAP)) {
-            return true;
+            return 0;
         }
         cpu_service_interrupt(cpu, CPU_VEC_TRAP);
-        return true;
+        return 0;
     }
 
     /* T-bit trap: asked for by an instruction begun under T, an RTI or a
@@ -147,7 +153,7 @@ static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
         cpu->irq_tbit = false;
         if (cpu->psw & CPU_PSW_T) {
             cpu_service_interrupt(cpu, CPU_VEC_BPT);
-            return true;
+            return TRACE_SERVICE;
         }
     }
 
@@ -164,10 +170,10 @@ static bool cpu_check_interrupts(ms0515_cpu_t *cpu)
         cpu->irq_seen      = 0;
         cpu->irq_virq[code] = false;
         cpu_service_interrupt(cpu, cpu->irq_virq_vec[code]);
-        return true;
+        return INTERRUPT_SERVICE;
     }
 
-    return false;
+    return NO_SERVICE;
 }
 
 /*
@@ -268,13 +274,14 @@ int cpu_step(ms0515_cpu_t *cpu)
 
     /* If waiting (WAIT instruction), only check interrupts */
     if (cpu->waiting) {
-        if (cpu_check_interrupts(cpu)) {
+        const int service = cpu_check_interrupts(cpu);
+        if (service != NO_SERVICE) {
             int now_prio = cpu_get_priority(cpu);
             if (now_prio != prev_prio) {
                 uint8_t pl[2] = { (uint8_t)now_prio, (uint8_t)prev_prio };
                 BOARD_EVT(cpu->board, MS0515_EVT_PSW, pl, 2);
             }
-            return 1;
+            return service > 0 ? service : 1;
         }
         return 0;
     }
@@ -285,12 +292,14 @@ int cpu_step(ms0515_cpu_t *cpu)
      * trap is taken before the trap's service runs (the die).  Vectors that
      * chain without end go on at the next step. */
     int services = 0;
-    while (cpu_check_interrupts(cpu)) {
+    int spent = 0;
+    for (int service; (service = cpu_check_interrupts(cpu)) != NO_SERVICE;) {
+        spent += service;
         if (++services == 8)
-            return 1;
+            return spent > 0 ? spent : 1;
     }
 
-    /* Save T-bit state before execution (checked after instruction) */
+    /* T as the instruction begins: it asks for the trace at its end */
     bool tbit_was_set = (cpu->psw & CPU_PSW_T) != 0;
 
     /* Fetch instruction */
@@ -308,12 +317,14 @@ int cpu_step(ms0515_cpu_t *cpu)
     cpu->r[CPU_REG_PC] += 2;
     cpu->cycles = 9;   /* Instruction fetch + decode (per K1807VM1 / MAME T11) */
 
-    /* Dispatch */
-    dispatch_table[cpu->instruction](cpu);
-
-    /* If T-bit was set before this instruction, queue a trap */
+    /* The trace an instruction begun under T asks for, queued before it
+     * runs: RTT withdraws it - the instruction it returns to runs first,
+     * T or not before it (the die) - and the PS at the boundary decides */
     if (tbit_was_set)
         cpu->irq_tbit = true;
+
+    /* Dispatch */
+    dispatch_table[cpu->instruction](cpu);
 
     int now_prio = cpu_get_priority(cpu);
     if (now_prio != prev_prio) {
@@ -321,7 +332,7 @@ int cpu_step(ms0515_cpu_t *cpu)
         BOARD_EVT(cpu->board, MS0515_EVT_PSW, pl, 2);
     }
 
-    return cpu->cycles;
+    return spent + cpu->cycles;
 }
 
 int cpu_execute(ms0515_cpu_t *cpu, int max_cycles)

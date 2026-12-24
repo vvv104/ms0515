@@ -1148,10 +1148,12 @@ TEST_CASE("an RTT run under T to a PS without T is not traced") {
     CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == RETURN + 2);
 }
 
-TEST_CASE("an RTT run under T to a PS with T is traced at once") {
+TEST_CASE("an RTT run under T to a PS with T lets the next instruction run first") {
     ms0515::Emulator emu;
     return_under_t(emu, 0000006, CPU_PSW_T);
-    CHECK(emu.readWord(STACK) == RETURN);               /* not yet run */
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == RETURN + 2);   /* the NOP ran */
+    emu.stepInstruction();
+    CHECK(emu.readWord(STACK) == RETURN + 2);           /* then the trace */
     CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER2 + 2);
 }
 

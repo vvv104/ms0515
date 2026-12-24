@@ -138,12 +138,20 @@ FPGA model on the same programs) settles it, and the core does as the die:
   instruction begun under T that leaves a PS without it - an RTI, an RTT,
   a trap through a vector without T - is not traced;
 - RTT takes Appendix B's 8 microcycles to a PS without T and the User's
-  Manual's 4.40 us, 11, to a PS with T; RESET Appendix B's 39.
+  Manual's 4.40 us, 11, to a PS with T; RESET Appendix B's 39;
+- HALT takes 15 microcycles, not Appendix B's 14; the traps the appendix
+  has no row for take, their service included, 17 for a reserved code
+  and 16, as EMT, for JMP/JSR Rn;
+- a service that is no instruction's costs its own time on top of the
+  instruction the step then runs: 15 microcycles for the trace trap, 14
+  and IACK's phi-D clock for an interrupt, after an instruction or out of
+  WAIT.  The HALT signal's service is not timed yet.
 
 The emulator's processor is checked against the die by replaying the
 die's runs of random programs - the instructions, the traps, JSR/RTS,
-RTI/RTT, the reserved codes, vectors whose PS has T - state at every
-fetch, memory at the end and every instruction's time.  The die model is
+RTI/RTT, the reserved codes, stretches run under T, vectors whose PS has
+T - state at every fetch, memory at the end, every instruction's time and
+the running total of clocks, the services' included.  The die model is
 not part of the repository; the cases it settled are tests of their own
 (`lib/tests/test_cpu.cpp` "Against the die", `core/tests/test_cpu_timing.cpp`).
 

@@ -423,6 +423,9 @@ static uint16_t pop(ms0515_cpu_t *cpu)
 static void op_unknown(ms0515_cpu_t *cpu)
 {
     cpu->irq_reserved = true;
+    /* Appendix B has no figure; the die takes 17 microcycles, the trap's
+     * service included */
+    cpu->cycles = 17 * MICROCYCLE;
 }
 
 /* ── No operation ─────────────────────────────────────────────────────────── */
@@ -450,8 +453,9 @@ static void op_halt(ms0515_cpu_t *cpu)
     cpu->r[CPU_REG_PC] = 0172004;
     cpu->psw = 0340;
     cpu->waiting = false;
-    /* Appendix B's figure covers the stack work above as well. */
-    cpu->cycles = 14 * MICROCYCLE;   /* Appendix B: HALT */
+    /* The figure covers the stack work above as well: Appendix B gives
+     * 14 microcycles, the die takes 15. */
+    cpu->cycles = 15 * MICROCYCLE;   /* the die: HALT */
 }
 
 /* ── WAIT ─────────────────────────────────────────────────────────────────── */
@@ -1398,8 +1402,9 @@ static void op_jmp(ms0515_cpu_t *cpu)
 
     if (mode == 0) {
         /* JMP Rn traps through 4 (UG 6.3.5.6; the die, against ES App. A
-         * and B's 10) */
+         * and B's 10), in EMT's 16 microcycles, the service included */
         cpu->irq_bus_error = true;
+        cpu->cycles = 16 * MICROCYCLE;
         return;
     }
 
@@ -1419,6 +1424,7 @@ static void op_jsr(ms0515_cpu_t *cpu)
     if (mode == 0) {
         /* JSR Rn, Rm traps through 4, as JMP Rn */
         cpu->irq_bus_error = true;
+        cpu->cycles = 16 * MICROCYCLE;
         return;
     }
 
