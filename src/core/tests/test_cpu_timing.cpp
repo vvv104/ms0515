@@ -166,14 +166,16 @@ TEST_CASE("EMT, RTI and RTT") {
 
 /* ── Miscellaneous and condition codes ──────────────────────────────────── */
 
+/* HALT and RESET end in an ASPI, whose phi-D adds a clock to their
+ * microcycles (the die). */
 TEST_CASE("NOP, the condition-code group, MFPT, HALT, WAIT and RESET") {
     CHECK(time_of({0000240}) ==  6 * MICROCYCLE);   /* NOP   */
     CHECK(time_of({0000241}) ==  6 * MICROCYCLE);   /* CLC   */
     CHECK(time_of({0000261}) ==  6 * MICROCYCLE);   /* SEC   */
     CHECK(time_of({0000007}) ==  5 * MICROCYCLE);   /* MFPT  */
-    CHECK(time_of({0000000}) == 15 * MICROCYCLE);   /* HALT, the die (App. B: 14) */
+    CHECK(time_of({0000000}) == 15 * MICROCYCLE + 1);   /* HALT, the die (App. B: 14) */
     CHECK(time_of({0000001}) ==  4 * MICROCYCLE);   /* WAIT  */
-    CHECK(time_of({0000005}) == 39 * MICROCYCLE);   /* RESET, Appendix B */
+    CHECK(time_of({0000005}) == 39 * MICROCYCLE + 1);   /* RESET, Appendix B */
 }
 
 /* Appendix B has no row for these; the die takes a reserved code's trap
@@ -194,8 +196,9 @@ TEST_CASE("the traps of a reserved code and of JMP/JSR Rn") {
 /* A service that is no instruction's - the trace trap, an interrupt -
  * costs its own microcycles, on top of the instruction the step then runs.
  * Appendix B gives none; the die takes 15 for the trace trap and 14 and
- * IACK's phi-D clock for an interrupt, after an instruction or out of WAIT. */
-TEST_CASE("the trace trap's and an interrupt's own service") {
+ * IACK's phi-D clock for an interrupt, after an instruction or out of WAIT;
+ * the HALT signal's service is HALT's without its fetch, 12 and a clock. */
+TEST_CASE("the trace trap's, an interrupt's and the HALT signal's own service") {
     constexpr uint16_t HANDLER = 02000;
     const std::initializer_list<std::pair<uint16_t, uint16_t>> memory = {
         {014, HANDLER}, {016, 0340}, {HANDLER, 0000240}};
@@ -216,6 +219,12 @@ TEST_CASE("the trace trap's and an interrupt's own service") {
     waiting.waiting = true;
     cpu_interrupt(&waiting, 011, 0210);
     CHECK(cpu_step(&waiting) == 14 * MICROCYCLE + 1);        /* out of WAIT  */
+
+    /* the HALT signal: HALT's service, its ASPI's phi-D included */
+    ms0515_cpu_t &halted = prepare({0000240}, {});
+    halted.waiting = true;
+    halted.irq_halt = true;
+    CHECK(cpu_step(&halted) == 12 * MICROCYCLE + 1);
 }
 
 /* ── Cross-check against the machine's own documentation ────────────────── */

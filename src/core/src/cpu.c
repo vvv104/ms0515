@@ -76,13 +76,15 @@ static void cpu_service_interrupt(ms0515_cpu_t *cpu, uint16_t vector)
 
 /*
  * Check and service pending interrupts.  Returns the service's own clocks:
- * 0 for a trap, whose instruction's figure holds its service (and for the
- * HALT signal, not timed yet), the die's 15 microcycles for the trace trap,
- * its 14 and IACK's phi-D clock for an interrupt; NO_SERVICE if none.
+ * 0 for a trap, whose instruction's figure holds its service; the die's 15
+ * microcycles for the trace trap, its 14 and IACK's phi-D clock for an
+ * interrupt, HALT's 15 without the fetch's 3 and its ASPI's phi-D for the
+ * HALT signal; NO_SERVICE if none.
  */
 #define NO_SERVICE        (-1)
 #define TRACE_SERVICE     (15 * 3)
 #define INTERRUPT_SERVICE (14 * 3 + 1)
+#define HALT_SERVICE      (12 * 3 + 1)
 
 static int cpu_check_interrupts(ms0515_cpu_t *cpu)
 {
@@ -100,7 +102,7 @@ static int cpu_check_interrupts(ms0515_cpu_t *cpu)
         cpu->r[CPU_REG_PC] = 0172004;
         cpu->psw = 0340;
         cpu->waiting = false;
-        return 0;
+        return HALT_SERVICE;
     }
 
     /* Vector 4: JMP or JSR with a register destination */

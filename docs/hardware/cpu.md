@@ -139,13 +139,14 @@ FPGA model on the same programs) settles it, and the core does as the die:
   a trap through a vector without T - is not traced;
 - RTT takes Appendix B's 8 microcycles to a PS without T and the User's
   Manual's 4.40 us, 11, to a PS with T; RESET Appendix B's 39;
-- HALT takes 15 microcycles, not Appendix B's 14; the traps the appendix
-  has no row for take, their service included, 17 for a reserved code
+- HALT takes 15 microcycles, not Appendix B's 14; HALT and RESET end in
+  an ASPI, whose phi-D adds a clock; the traps the appendix has no row
+  for take, their service included, 17 for every kind of reserved code
   and 16, as EMT, for JMP/JSR Rn;
 - a service that is no instruction's costs its own time on top of the
   instruction the step then runs: 15 microcycles for the trace trap, 14
   and IACK's phi-D clock for an interrupt, after an instruction or out of
-  WAIT.  The HALT signal's service is not timed yet.
+  WAIT, HALT's 12 and the ASPI's clock for the HALT signal.
 
 The emulator's processor is checked against the die by replaying the
 die's runs of random programs - the instructions, the traps, JSR/RTS,

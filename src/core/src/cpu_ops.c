@@ -454,8 +454,8 @@ static void op_halt(ms0515_cpu_t *cpu)
     cpu->psw = 0340;
     cpu->waiting = false;
     /* The figure covers the stack work above as well: Appendix B gives
-     * 14 microcycles, the die takes 15. */
-    cpu->cycles = 15 * MICROCYCLE;   /* the die: HALT */
+     * 14 microcycles, the die takes 15, and its ASPI's phi-D clock. */
+    cpu->cycles = 15 * MICROCYCLE + 1;   /* the die: HALT */
 }
 
 /* ── WAIT ─────────────────────────────────────────────────────────────────── */
@@ -481,7 +481,7 @@ static void op_reset(ms0515_cpu_t *cpu)
     /* Appendix B's 39 microcycles; the User's Manual's Table A-21 gives
      * 14.60 us, not a whole number of them.  No program of the collection
      * tells the two apart. */
-    cpu->cycles = 39 * MICROCYCLE;   /* Appendix B: RESET */
+    cpu->cycles = 39 * MICROCYCLE + 1;   /* Appendix B: RESET, its ASPI's phi-D */
 }
 
 /* ── RTI — Return from Interrupt ──────────────────────────────────────────── */
