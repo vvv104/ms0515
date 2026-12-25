@@ -122,6 +122,40 @@ as the core does:
 - MTPS cannot set T (UG p. B-5);
 - SP is 000376 after power-up (ES p. 9, UG 3.5.2.5).
 
+Where DEC's documents leave the processor open or contradict each other,
+the gate-level model of the die (`1801BM1/cpu11`, `t11/`, run beside the
+FPGA model on the same programs) settles it, and the core does as the die:
+
+- JMP Rn and JSR Rn,Rm trap through 4, not 10 (UG 6.3.5.6 has 4, ES
+  Appendices A and B have 10);
+- JSR SP,dst pushes SP as the push has moved it; RTS SP leaves SP holding
+  the word it popped;
+- a trap or interrupt sequence ends at a boundary as an instruction does:
+  a new PS with T traces before the service's first instruction, and a
+  request waiting behind a trap is taken before the trap's service runs
+  (`cpu_step` services until nothing is pending, at most eight in a row);
+- the trace trap is taken at a boundary only while the PS has T: an
+  instruction begun under T that leaves a PS without it - an RTI, an RTT,
+  a trap through a vector without T - is not traced;
+- RTT takes Appendix B's 8 microcycles to a PS without T and the User's
+  Manual's 4.40 us, 11, to a PS with T; RESET Appendix B's 39;
+- HALT takes 15 microcycles, not Appendix B's 14; HALT and RESET end in
+  an ASPI, whose phi-D adds a clock; the traps the appendix has no row
+  for take, their service included, 17 for every kind of reserved code
+  and 16, as EMT, for JMP/JSR Rn;
+- a service that is no instruction's costs its own time on top of the
+  instruction the step then runs: 15 microcycles for the trace trap, 14
+  and IACK's phi-D clock for an interrupt, after an instruction or out of
+  WAIT, HALT's 12 and the ASPI's clock for the HALT signal.
+
+The emulator's processor is checked against the die by replaying the
+die's runs of random programs - the instructions, the traps, JSR/RTS,
+RTI/RTT, the reserved codes, stretches run under T, vectors whose PS has
+T - state at every fetch, memory at the end, every instruction's time and
+the running total of clocks, the services' included.  The die model is
+not part of the repository; the cases it settled are tests of their own
+(`lib/tests/test_cpu.cpp` "Against the die", `core/tests/test_cpu_timing.cpp`).
+
 An RTI that inhibited the trap as RTT does was once taken for the cure of
 RUS/LAT switching (b97c30c, April 2026); with the trap at once every boot
 and keyboard test passes, RUS/LAT included.
@@ -141,7 +175,7 @@ Each combination maps to a fixed vector and priority level.
 |  H  |  H  |  L  |  L  |    4     | 0060   | Keyboard MS7007     |
 |  H  |  H  |  L  |  H  |    4     | 0064   | Monitor (VBlank)    |
 
-Internal trap vectors: bus error (004), reserved instruction (010),
+Internal trap vectors: JMP/JSR with a register destination (004), reserved instruction (010),
 BPT/T-bit (014), IOT (020), EMT (030), TRAP (034).
 
 HALT signal: pushes PC and PSW to stack, loads PC=172004, PSW=0340.

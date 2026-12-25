@@ -1006,4 +1006,167 @@ TEST_CASE("Rn as the source of a -(Rn) destination is Rn moved (UG B.2)") {
     CHECK(emu.readWord(BASE + 0xFE) == BASE + 0xFE);
 }
 
+/* ── Against the die ─────────────────────────────────────────────────────────
+ *
+ * The cases below are where the documents leave the behaviour open or
+ * contradict each other; the answers are those of the gate-level model of
+ * the KR1807VM1 / DC310 die (1801BM1/cpu11, t11), run side by side with the
+ * FPGA model of the processor. */
+
+static constexpr uint16_t STACK = 0x3000;
+static constexpr uint16_t HANDLER = 0x1100;   /* a vector's service: NOP, BR . */
+static constexpr uint16_t HANDLER2 = 0x1200;
+
+/* RAM through the dispatcher, PS 0, SP at STACK, every vector to `fallback`. */
+static void die_case(ms0515::Emulator &emu)
+{
+    emu.reset();
+    emu.writeWord(0177400, 0x007F);
+    for (uint16_t v = 0; v < 0400; v += 4) {
+        emu.writeWord(v, 0x1F00);
+        emu.writeWord(v + 2, 0340);
+    }
+    emit(emu, 0x1F00, {0000777});
+    emit(emu, HANDLER, {0000240, 0000777});
+    emit(emu, HANDLER2, {0000240, 0000777});
+    ms0515::internal::cpu(emu).r[CPU_REG_SP] = STACK;
+    ms0515::internal::cpu(emu).psw = 0;
+}
+
+static void vector(ms0515::Emulator &emu, uint16_t v, uint16_t pc, uint16_t ps)
+{
+    emu.writeWord(v, pc);
+    emu.writeWord(v + 2, ps);
+}
+
+TEST_CASE("JMP with a register destination traps through 4") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    vector(emu, 04, HANDLER, 0340);
+    run_at(emu, BASE, {0000100});                       /* JMP R0 */
+    emu.stepInstruction();
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER + 2);
+    CHECK(emu.readWord(STACK - 4) == BASE + 2);
+}
+
+TEST_CASE("JSR with a register destination traps through 4") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    vector(emu, 04, HANDLER, 0340);
+    run_at(emu, BASE, {0004500});                       /* JSR R5,R0 */
+    emu.stepInstruction();
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER + 2);
+    CHECK(emu.readWord(STACK - 4) == BASE + 2);
+}
+
+TEST_CASE("JSR SP pushes SP as it is after the push's decrement") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    ms0515::internal::cpu(emu).r[1] = HANDLER;
+    run_at(emu, BASE, {0004611});                       /* JSR SP,(R1) */
+    CHECK(emu.readWord(STACK - 2) == STACK - 2);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER);
+}
+
+TEST_CASE("RTS SP leaves SP holding the word it popped") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    emu.writeWord(STACK, 0x1234);
+    run_at(emu, BASE, {0000206});                       /* RTS SP */
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == STACK);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_SP] == 0x1234);
+}
+
+TEST_CASE("a trap whose new PS has T traces before its service runs") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    vector(emu, 030, HANDLER, CPU_PSW_T);
+    vector(emu, 014, HANDLER2, 0340);
+    run_at(emu, BASE, {0104000});                       /* EMT 0 */
+    emu.stepInstruction();
+    /* EMT's push, then the trace trap's: its PC is the service's first
+     * word, not yet run */
+    CHECK(emu.readWord(STACK - 4) == BASE + 2);
+    CHECK(emu.readWord(STACK - 6) == CPU_PSW_T);
+    CHECK(emu.readWord(STACK - 8) == HANDLER);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER2 + 2);
+}
+
+TEST_CASE("an interrupt whose new PS has T traces before its service runs") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    vector(emu, CPU_VEC_KEYBOARD, HANDLER, CPU_PSW_T);
+    vector(emu, 014, HANDLER2, 0340);
+    cpu_interrupt(&ms0515::internal::cpu(emu), 5, CPU_VEC_KEYBOARD);
+    run_at(emu, BASE, {0000240});                       /* NOP: the request is seen */
+    emu.stepInstruction();
+    CHECK(emu.readWord(STACK - 8) == HANDLER);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER2 + 2);
+}
+
+TEST_CASE("a request waiting behind a trap is taken before the trap's service runs") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    ms0515::internal::cpu(emu).psw = 0340;
+    vector(emu, 030, HANDLER, 0);
+    vector(emu, CPU_VEC_KEYBOARD, HANDLER2, 0340);
+    cpu_interrupt(&ms0515::internal::cpu(emu), 5, CPU_VEC_KEYBOARD);
+    run_at(emu, BASE, {0104000});                       /* EMT 0, at priority 7 */
+    emu.stepInstruction();
+    CHECK(emu.readWord(STACK - 8) == HANDLER);          /* the EMT service's first word */
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER2 + 2);
+}
+
+/* The trace trap is taken at a boundary only while the PS has T: an
+ * instruction run under T that leaves a PS without it - an RTI, an RTT, a
+ * trap through a vector without T - is not traced. */
+
+static constexpr uint16_t RETURN = 0x1300;          /* NOP, BR . */
+
+/* Run `op` under T with the stack holding RETURN and `ps` to return to. */
+static void return_under_t(ms0515::Emulator &emu, uint16_t op, uint16_t ps)
+{
+    die_case(emu);
+    vector(emu, 014, HANDLER2, 0340);
+    emit(emu, RETURN, {0000240, 0000777});
+    emu.writeWord(STACK, RETURN);
+    emu.writeWord(STACK + 2, ps);
+    ms0515::internal::cpu(emu).psw = CPU_PSW_T;
+    run_at(emu, BASE, {op});
+    emu.stepInstruction();
+}
+
+TEST_CASE("an RTI run under T to a PS without T is not traced") {
+    ms0515::Emulator emu;
+    return_under_t(emu, 0000002, 0);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == RETURN + 2);
+}
+
+TEST_CASE("an RTT run under T to a PS without T is not traced") {
+    ms0515::Emulator emu;
+    return_under_t(emu, 0000006, 0);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == RETURN + 2);
+}
+
+TEST_CASE("an RTT run under T to a PS with T lets the next instruction run first") {
+    ms0515::Emulator emu;
+    return_under_t(emu, 0000006, CPU_PSW_T);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == RETURN + 2);   /* the NOP ran */
+    emu.stepInstruction();
+    CHECK(emu.readWord(STACK) == RETURN + 2);           /* then the trace */
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER2 + 2);
+}
+
+TEST_CASE("a trap run under T through a vector without T is not traced") {
+    ms0515::Emulator emu;
+    die_case(emu);
+    vector(emu, 030, HANDLER, 0);
+    vector(emu, 014, HANDLER2, 0340);
+    ms0515::internal::cpu(emu).psw = CPU_PSW_T;
+    run_at(emu, BASE, {0104000});                       /* EMT 0 */
+    emu.stepInstruction();
+    CHECK(emu.readWord(STACK - 4) == BASE + 2);
+    CHECK(ms0515::internal::cpu(emu).r[CPU_REG_PC] == HANDLER + 2);
+}
+
 } /* TEST_SUITE */

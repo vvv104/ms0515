@@ -323,14 +323,15 @@ TEST_CASE("an overlaid program reads its overlays and writes into the folder") {
 
 TEST_CASE("a program the monitor stops is over too, and has failed") {
     const auto dir = freshDir("trap");
-    /* JMP R0: no such instruction, on this processor or with EM. */
+    /* JMP R0: no such instruction, on this processor or with EM; the
+     * processor traps through 4 for it. */
     writeFile(dir / "trap.sav", program({0000100}));
 
     Machine machine;
     REQUIRE(machine.start(dir / "trap.sav", {}));
     std::string printed;
     REQUIRE(runToEnd(machine, &printed));
-    CHECK(printed == "\n?MON-F-Trap to 10 001002\n");
+    CHECK(printed == "\n?MON-F-Trap to 4 001002\n");
     CHECK(machine.failed());
     CHECK(screenText(machine.emulator()).find("?MON-F-") != std::string::npos);
 }

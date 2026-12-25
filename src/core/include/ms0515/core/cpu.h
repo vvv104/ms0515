@@ -162,7 +162,7 @@ typedef struct ms0515_cpu {
     /* Pending interrupt requests — one flag per source.
      * Checked between instructions; highest-priority wins. */
     bool     irq_halt;          /* HALT signal (non-maskable)                */
-    bool     irq_bus_error;     /* Bus / address error                       */
+    bool     irq_bus_error;     /* vector 4: JMP/JSR with a register dest.   */
     bool     irq_reserved;      /* Reserved (illegal) instruction            */
     bool     irq_bpt;           /* BPT instruction                           */
     bool     irq_iot;           /* IOT instruction                           */

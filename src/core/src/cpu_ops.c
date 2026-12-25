@@ -423,6 +423,9 @@ static uint16_t pop(ms0515_cpu_t *cpu)
 static void op_unknown(ms0515_cpu_t *cpu)
 {
     cpu->irq_reserved = true;
+    /* Appendix B has no figure; the die takes 17 microcycles, the trap's
+     * service included */
+    cpu->cycles = 17 * MICROCYCLE;
 }
 
 /* ── No operation ─────────────────────────────────────────────────────────── */
@@ -450,8 +453,9 @@ static void op_halt(ms0515_cpu_t *cpu)
     cpu->r[CPU_REG_PC] = 0172004;
     cpu->psw = 0340;
     cpu->waiting = false;
-    /* Appendix B's figure covers the stack work above as well. */
-    cpu->cycles = 14 * MICROCYCLE;   /* Appendix B: HALT */
+    /* The figure covers the stack work above as well: Appendix B gives
+     * 14 microcycles, the die takes 15, and its ASPI's phi-D clock. */
+    cpu->cycles = 15 * MICROCYCLE + 1;   /* the die: HALT */
 }
 
 /* ── WAIT ─────────────────────────────────────────────────────────────────── */
@@ -477,7 +481,7 @@ static void op_reset(ms0515_cpu_t *cpu)
     /* Appendix B's 39 microcycles; the User's Manual's Table A-21 gives
      * 14.60 us, not a whole number of them.  No program of the collection
      * tells the two apart. */
-    cpu->cycles = 39 * MICROCYCLE;   /* Appendix B: RESET */
+    cpu->cycles = 39 * MICROCYCLE + 1;   /* Appendix B: RESET, its ASPI's phi-D */
 }
 
 /* ── RTI — Return from Interrupt ──────────────────────────────────────────── */
@@ -507,10 +511,10 @@ static void op_rtt(ms0515_cpu_t *cpu)
     cpu->r[CPU_REG_PC] = pop(cpu);
     cpu->psw            = pop(cpu) & 0377;
     /* The figure covers the stack work above as well.  Appendix B gives
-     * RTT the same 8 microcycles as RTI; the User's Manual, taken from a
-     * later microcode revision, gives 4.40 us against RTI's 3.20.  No
-     * program of the collection tells the two apart. */
-    cpu->cycles = 8 * MICROCYCLE;    /* Appendix B: RTT */
+     * RTT the same 8 microcycles as RTI, Appendix A and the User's Manual
+     * 4.40 us, 11; the die takes the one to a PS without T, the other to
+     * a PS with T. */
+    cpu->cycles = ((cpu->psw & CPU_PSW_T) ? 11 : 8) * MICROCYCLE;
     /* RTT inhibits the T-bit trap for the next instruction */
     cpu->irq_tbit = false;
 }
@@ -1037,7 +1041,9 @@ static void op_movb(ms0515_cpu_t *cpu)
     uint8_t val    = read_byte_op(cpu, sm, sr, saddr);
 
     if (dm == 0) {
-        /* MOVB to register: sign-extend to 16 bits */
+        /* MOVB to register: sign-extend to 16 bits, the destination's
+         * microcycle as MOV's (Table A-18) */
+        cpu->cycles += REG_WRITE_CYCLE;
         cpu->r[dr] = (val & 0x80) ? (0xFF00 | val) : val;
     } else {
         uint16_t daddr = get_byte_addr(cpu, dm, dr);
@@ -1395,8 +1401,10 @@ static void op_jmp(ms0515_cpu_t *cpu)
     int reg  = DST_REG(cpu->instruction);
 
     if (mode == 0) {
-        /* JMP Rn is illegal */
-        cpu->irq_reserved = true;
+        /* JMP Rn traps through 4 (UG 6.3.5.6; the die, against ES App. A
+         * and B's 10), in EMT's 16 microcycles, the service included */
+        cpu->irq_bus_error = true;
+        cpu->cycles = 16 * MICROCYCLE;
         return;
     }
 
@@ -1414,13 +1422,17 @@ static void op_jsr(ms0515_cpu_t *cpu)
     int reg   = DST_REG(cpu->instruction);
 
     if (mode == 0) {
-        /* JSR Rn, Rn is illegal */
-        cpu->irq_reserved = true;
+        /* JSR Rn, Rm traps through 4, as JMP Rn */
+        cpu->irq_bus_error = true;
+        cpu->cycles = 16 * MICROCYCLE;
         return;
     }
 
     uint16_t addr = get_word_addr(cpu, mode, reg);
-    push(cpu, cpu->r[linkr]);
+    /* JSR SP pushes SP as the push has moved it (the die) */
+    cpu->r[CPU_REG_SP] -= 2;
+    cpu->cycles += BUS_CYCLE;
+    board_write_word(cpu->board, cpu->r[CPU_REG_SP], cpu->r[linkr]);
     cpu->r[linkr] = cpu->r[CPU_REG_PC];
     cpu->r[CPU_REG_PC] = addr;
     cpu->cycles = JSR_MICROCYCLES[mode] * MICROCYCLE;
